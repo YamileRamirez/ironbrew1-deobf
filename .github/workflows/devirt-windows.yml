@@ -1,0 +1,64 @@
+name: Devirtualize Luau (Windows)
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_path:
+        description: Path to a .luau file in the selected branch
+        required: true
+        default: devert/deadly.lua
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  devirtualize:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Run devirt
+        shell: pwsh
+        env:
+          SOURCE_PATH: ${{ inputs.source_path }}
+          OUTPUT_PATH: ${{ runner.temp }}\devirt-output.luau
+          LOG_PATH: ${{ runner.temp }}\devirt.log
+        run: |
+          $root = (Resolve-Path -LiteralPath $env:GITHUB_WORKSPACE).Path.TrimEnd('\')
+          $source = (Resolve-Path -LiteralPath (Join-Path $root $env:SOURCE_PATH)).Path
+          if (-not $source.StartsWith("$root\", [StringComparison]::OrdinalIgnoreCase)) {
+            throw "Source path must be inside the checked-out repository."
+          }
+          if ([IO.Path]::GetExtension($source) -ine ".luau") {
+            throw "Source file must have a .luau extension."
+          }
+          & node .\devert\src\devirt.js $source $env:OUTPUT_PATH 2>&1 | Tee-Object -FilePath $env:LOG_PATH
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
+
+      - name: Upload devirtualized output
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: devirt-output
+          path: ${{ runner.temp }}\devirt-output.luau
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload run log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: devirt-log
+          path: ${{ runner.temp }}\devirt.log
+          if-no-files-found: ignore
+          retention-days: 7
